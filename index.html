@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Misket Yarışı - Canlı İddia</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { margin: 0; background: #090d16; color: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+    canvas { display: block; margin: 0 auto; background: #0f172a; box-shadow: 0 0 40px rgba(56,189,248,0.15); }
+    .glass { background: rgba(15, 23, 42, 0.82); backdrop-filter: blur(12px); border: 1px solid rgba(148, 163, 184, 0.2); }
+  </style>
+</head>
+<body class="h-screen w-screen flex items-center justify-center relative">
+
+  <!-- Oyun Kanvası -->
+  <canvas id="gameCanvas" class="hidden h-full max-w-full"></canvas>
+
+  <!-- Ana Menü / Oda Ekranı -->
+  <div id="menuScreen" class="glass p-6 rounded-2xl w-full max-w-md mx-4 shadow-2xl space-y-5 z-10">
+    <div class="text-center">
+      <h1 class="text-3xl font-black tracking-tight bg-gradient-to-r from-cyan-400 to-fuchsia-500 bg-clip-text text-transparent">
+        MİSKET YARIŞI
+      </h1>
+      <p class="text-slate-400 text-sm mt-1">Canlı çoklu cihaz & İddia havuzu</p>
+    </div>
+
+    <div class="space-y-3">
+      <input id="playerName" type="text" placeholder="Adın / Misket Adı" class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-cyan-400 outline-none text-white" />
+      <input id="playerStake" type="text" placeholder="İddia (ör: 1 kahve, 200₺)" class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-fuchsia-400 outline-none text-white" />
+    </div>
+
+    <div class="grid grid-cols-2 gap-3">
+      <button onclick="createRoom()" class="py-3 rounded-xl font-bold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition">
+        Oda Kur (Host)
+      </button>
+      <button onclick="toggleJoin()" class="py-3 rounded-xl font-bold bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white transition">
+        Odaya Katıl
+      </button>
+    </div>
+
+    <div id="joinBox" class="hidden flex gap-2">
+      <input id="roomCodeInput" type="text" maxlength="4" placeholder="4 Haneli Kod" class="flex-1 px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 uppercase tracking-widest text-center font-bold" />
+      <button onclick="joinRoom()" class="px-5 py-2.5 rounded-xl font-bold bg-fuchsia-500 hover:bg-fuchsia-400 text-white">Gir</button>
+    </div>
+
+    <button onclick="startLocalDemo()" class="w-full py-2 text-xs text-slate-400 hover:text-cyan-300 underline">
+      Tek cihazda hızlı demo başlat (Firebase olmadan)
+    </button>
+  </div>
+
+  <!-- Lobi Ekranı -->
+  <div id="lobbyScreen" class="hidden glass p-6 rounded-2xl w-full max-w-lg mx-4 shadow-2xl space-y-4 z-10">
+    <div class="flex items-center justify-between">
+      <div>
+        <span class="text-xs text-slate-400">ODA KODU</span>
+        <div id="lobbyCode" class="text-3xl font-black tracking-widest text-cyan-400">----</div>
+      </div>
+      <span id="roleBadge" class="px-3 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-300">İzleyici</span>
+    </div>
+
+    <div>
+      <h2 class="text-sm font-bold text-slate-300 mb-2">Ödül Havuzu & Oyuncular</h2>
+      <ul id="lobbyList" class="space-y-2 max-h-56 overflow-y-auto pr-1"></ul>
+    </div>
+
+    <div id="hostControls" class="hidden space-y-2 pt-2 border-t border-slate-700">
+      <button onclick="startRace()" class="w-full py-3 rounded-xl font-black bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 text-lg hover:opacity-90 transition">
+        YARIŞI BAŞLAT
+      </button>
+    </div>
+    <p id="viewerWait" class="text-center text-sm text-slate-400 animate-pulse">Yöneticinin yarışı başlatması bekleniyor...</p>
+  </div>
+
+  <!-- Canlı HUD -->
+  <div id="hud" class="hidden fixed top-4 right-4 glass p-3 rounded-xl w-48 z-20 text-xs">
+    <div class="font-bold text-cyan-400 mb-1">CANLI SIRALAMA</div>
+    <ol id="liveRank" class="space-y-1 text-slate-200"></ol>
+  </div>
+
+  <!-- Podyum / Sonuç Ekranı -->
+  <div id="podiumScreen" class="hidden glass p-6 rounded-2xl w-full max-w-md mx-4 text-center space-y-4 z-30">
+    <div class="text-xs font-bold uppercase tracking-widest text-amber-400">KAZANAN HEPSİNİ ALIR!</div>
+    <h2 id="winnerName" class="text-4xl font-black text-white">---</h2>
+    <div class="bg-slate-900/80 border border-amber-500/40 rounded-xl p-3 text-left">
+      <div class="text-xs font-bold text-amber-400 mb-1.5">KAZANILAN İDDİA HAVUZU:</div>
+      <ul id="wonStakes" class="text-sm text-slate-200 space-y-1"></ul>
+    </div>
+    <button onclick="location.reload()" class="w-full py-3 rounded-xl font-bold bg-cyan-500 text-slate-950 hover:bg-cyan-400">
+      Yeni Oyun / Lobi
+    </button>
+  </div>
+
+  <!-- Firebase SDK -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getFirestore, doc, setDoc, getDoc, updateDoc, onSnapshot, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    // KENDİ FIREBASE CONFIG BİLGİLERİNİ BURAYA YAPIŞTIR
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_PROJECT.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    let db = null;
+    try {
+      if (firebaseConfig.apiKey !== "YOUR_API_KEY") {
+        const app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+      }
+    } catch (e) { console.warn("Firebase başlatılamadı, demo mod aktif."); }
+
+    const COLORS = ["#38bdf8","#f472b6","#4ade80","#fbbf24","#a78bfa","#fb7185","#2dd4bf","#f97316"];
+    let state = {
+      isHost: false,
+      roomCode: "",
+      players: [],
+      marbles: [],
+      obstacles: [],
+      finishY: 2800,
+      running: false,
+      unsub: null,
+      lastSync: 0,
+      isLocalDemo: false
+    };
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const W = 480, H = window.innerHeight;
+    canvas.width = W; canvas.height = H;
+
+    function seededRandom(seed) {
+      let x = Math.sin(seed++) * 10000;
+      return () => { x = Math.sin(seed++) * 10000; return x - Math.floor(x); };
+    }
+
+    function buildTrack(seed = 42) {
+      const rand = seededRandom(seed);
+      state.obstacles = [];
+      for (let y = 260; y < state.finishY - 180; y += 130) {
+        const type = Math.floor(rand() * 3);
+        if (type === 0) {
+          for (let x = 60; x < W - 40; x += 64) {
+            state.obstacles.push({ kind: "peg", x: x + (rand() * 14 - 7), y: y + (rand() * 12 - 6), r: 10 });
+          }
+        } else if (type === 1) {
+          state.obstacles.push({ kind: "bar", x: 40 + rand() * (W - 220), y, w: 140, h: 16, speed: (rand() > 0.5 ? 1 : -1) * 1.4 });
+        } else {
+          state.obstacles.push({ kind: "peg", x: W * 0.3, y, r: 18 });
+          state.obstacles.push({ kind: "peg", x: W * 0.7, y, r: 18 });
+        }
+      }
+    }
+
+    function renderLobby() {
+      document.getElementById("lobbyCode").textContent = state.roomCode;
+      document.getElementById("roleBadge").textContent = state.isHost ? "Yönetici (Host)" : "İzleyici";
+      document.getElementById("hostControls").classList.toggle("hidden", !state.isHost);
+      document.getElementById("viewerWait").classList.toggle("hidden", state.isHost);
+      const list = document.getElementById("lobbyList");
+      list.innerHTML = state.players.map((p, i) => `
+        <li class="flex items-center justify-between bg-slate-900/70 px-3 py-2 rounded-lg border border-slate-700/60">
+          <div class="flex items-center gap-2">
+            <span class="w-3.5 h-3.5 rounded-full" style="background:${p.color}"></span>
+            <span class="font-bold text-sm">${p.name}</span>
+          </div>
+          <span class="text-xs px-2 py-0.5 rounded bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/30">${p.stake || "Yok"}</span>
+        </li>
+      `).join("");
+    }
+
+    window.toggleJoin = () => document.getElementById("joinBox").classList.toggle("hidden");
+
+    window.createRoom = async () => {
+      const name = document.getElementById("playerName").value.trim() || "Host";
+      const stake = document.getElementById("playerStake").value.trim() || "Kahve";
+      if (!db) return alert("Firebase config girilmediği için çoklu cihaz kapalı. Alttaki 'hızlı demo' butonunu kullan.");
+      const code = Math.random().toString(36).substring(2, 6).toUpperCase();
+      state.isHost = true; state.roomCode = code;
+      const seed = Math.floor(Math.random() * 99999);
+      const player = { name, stake, color: COLORS[0] };
+      await setDoc(doc(db, "races", code), { status: "lobby", seed, players: [player], positions: [], winner: null });
+      listenRoom(code);
+      document.getElementById("menuScreen").classList.add("hidden");
+      document.getElementById("lobbyScreen").classList.remove("hidden");
+    };
+
+    window.joinRoom = async () => {
+      const name = document.getElementById("playerName").value.trim() || "Misafir";
+      const stake = document.getElementById("playerStake").value.trim() || "Çay";
+      const code = document.getElementById("roomCodeInput").value.trim().toUpperCase();
+      if (!db) return alert("Firebase config girilmediği için çoklu cihaz kapalı.");
+      const ref = doc(db, "races", code);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return alert("Oda bulunamadı bro.");
+      const data = snap.data();
+      const player = { name, stake, color: COLORS[data.players.length % COLORS.length] };
+      await updateDoc(ref, { players: arrayUnion(player) });
+      state.isHost = false; state.roomCode = code;
+      listenRoom(code);
+      document.getElementById("menuScreen").classList.add("hidden");
+      document.getElementById("lobbyScreen").classList.remove("hidden");
+    };
+
+    function listenRoom(code) {
+      state.unsub = onSnapshot(doc(db, "races", code), (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        state.players = data.players || [];
+        if (data.status === "lobby") {
+          renderLobby();
+        } else if (data.status === "racing") {
+          if (!state.running) {
+            buildTrack(data.seed);
+            state.marbles = state.players.map((p, i) => ({
+              ...p, x: 70 + (i * (W - 140) / Math.max(1, state.players.length - 1)), y: 60, vx: (Math.random()-0.5)*2, vy: 0, r: 13
+            }));
+            state.running = true;
+            document.getElementById("lobbyScreen").classList.add("hidden");
+            canvas.classList.remove("hidden");
+            document.getElementById("hud").classList.remove("hidden");
+            requestAnimationFrame(loop);
+          }
+          if (!state.isHost && data.positions?.length === state.marbles.length) {
+            data.positions.forEach((pos, i) => {
+              state.marbles[i].tx = pos.x;
+              state.marbles[i].ty = pos.y;
+            });
+          }
+        } else if (data.status === "finished" && data.winner) {
+          showPodium(data.winner);
+        }
+      });
+    }
+
+    window.startRace = async () => {
+      if (state.isLocalDemo) {
+        buildTrack(Math.random() * 999);
+        state.running = true;
+        document.getElementById("lobbyScreen").classList.add("hidden");
+        canvas.classList.remove("hidden");
+        document.getElementById("hud").classList.remove("hidden");
+        requestAnimationFrame(loop);
+        return;
+      }
+      await updateDoc(doc(db, "races", state.roomCode), { status: "racing" });
+    };
+
+    window.startLocalDemo = () => {
+      state.isHost = true; state.isLocalDemo = true; state.roomCode = "DEMO";
+      state.players = [
+        { name: "Ahmet", stake: "1 Kahve", color: COLORS[0] },
+        { name: "Mehmet", stake: "100₺", color: COLORS[1] },
+        { name: "Zeynep", stake: "Tost", color: COLORS[2] },
+        { name: "Can", stake: "Çöp Dökme", color: COLORS[3] }
+      ];
+      state.marbles = state.players.map((p, i) => ({
+        ...p, x: 80 + i * 100, y: 60, vx: (Math.random()-0.5)*2, vy: 0, r: 13
+      }));
+      document.getElementById("menuScreen").classList.add("hidden");
+      document.getElementById("lobbyScreen").classList.remove("hidden");
+      renderLobby();
+    };
+
+    function showPodium(winnerName) {
+      state.running = false;
+      canvas.classList.add("hidden");
+      document.getElementById("hud").classList.add("hidden");
+      document.getElementById("podiumScreen").classList.remove("hidden");
+      document.getElementById("winnerName").textContent = winnerName;
+      document.getElementById("wonStakes").innerHTML = state.players.map(p => `<li>• <b>${p.name}</b>: ${p.stake}</li>`).join("");
+    }
+
+    function stepPhysics() {
+      let winner = null;
+      for (const o of state.obstacles) {
+        if (o.kind === "bar") {
+          o.x += o.speed;
+          if (o.x < 10 || o.x + o.w > W - 10) o.speed *= -1;
+        }
+      }
+      for (const m of state.marbles) {
+        m.vy += 0.22;
+        m.x += m.vx; m.y += m.vy;
+        m.vx *= 0.992;
+        if (m.x - m.r < 0) { m.x = m.r; m.vx = Math.abs(m.vx) * 0.7; }
+        if (m.x + m.r > W) { m.x = W - m.r; m.vx = -Math.abs(m.vx) * 0.7; }
+        for (const o of state.obstacles) {
+          if (o.kind === "peg") {
+            const dx = m.x - o.x, dy = m.y - o.y, dist = Math.hypot(dx, dy);
+            if (dist < m.r + o.r) {
+              const ang = Math.atan2(dy, dx);
+              const overlap = m.r + o.r - dist;
+              m.x += Math.cos(ang) * overlap; m.y += Math.sin(ang) * overlap;
+              m.vx += Math.cos(ang) * 2.2; m.vy = Math.abs(m.vy) * 0.4;
+            }
+          } else if (o.kind === "bar") {
+            if (m.x + m.r > o.x && m.x - m.r < o.x + o.w && m.y + m.r > o.y && m.y - m.r < o.y + o.h) {
+              m.y = o.y - m.r; m.vy = -1.2; m.vx += o.speed * 0.8 + (Math.random()-0.5)*1.5;
+            }
+          }
+        }
+        if (m.y >= state.finishY && !winner) winner = m.name;
+      }
+      return winner;
+    }
+
+    function loop(now) {
+      if (!state.running) return;
+      if (state.isHost) {
+        const winner = stepPhysics();
+        if (winner) {
+          if (!state.isLocalDemo && db) {
+            updateDoc(doc(db, "races", state.roomCode), { status: "finished", winner });
+          }
+          return showPodium(winner);
+        }
+        if (!state.isLocalDemo && db && now - state.lastSync > 120) {
+          state.lastSync = now;
+          updateDoc(doc(db, "races", state.roomCode), {
+            positions: state.marbles.map(m => ({ x: Math.round(m.x), y: Math.round(m.y) }))
+          });
+        }
+      } else {
+        for (const m of state.marbles) {
+          if (m.tx !== undefined) m.x += (m.tx - m.x) * 0.25;
+          if (m.ty !== undefined) m.y += (m.ty - m.y) * 0.25;
+        }
+      }
+
+      const sorted = [...state.marbles].sort((a, b) => b.y - a.y);
+      document.getElementById("liveRank").innerHTML = sorted.slice(0, 5).map((m, i) => `<li>${i+1}. <span style="color:${m.color}">●</span> ${m.name}</li>`).join("");
+
+      const camY = Math.max(0, sorted[0].y - H * 0.4);
+      ctx.clearRect(0, 0, W, H);
+      ctx.save();
+      ctx.translate(0, -camY);
+
+      // Bitiş çizgisi
+      ctx.fillStyle = "#f59e0b";
+      ctx.fillRect(0, state.finishY, W, 10);
+
+      // Engeller
+      for (const o of state.obstacles) {
+        if (o.kind === "peg") {
+          ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+          ctx.fillStyle = "#334155"; ctx.fill(); ctx.strokeStyle = "#64748b"; ctx.stroke();
+        } else {
+          ctx.fillStyle = "#0ea5e9"; ctx.fillRect(o.x, o.y, o.w, o.h);
+        }
+      }
+
+      // Misketler
+      for (const m of state.marbles) {
+        ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.fillStyle = m.color; ctx.fill();
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = "#fff"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(m.name, m.x, m.y - 18);
+      }
+      ctx.restore();
+      requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>
