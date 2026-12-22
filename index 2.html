@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Misket Yarışı v2 - Fizik & Harita</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { margin: 0; background: #050811; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+    canvas { display: block; margin: 0 auto; background: radial-gradient(circle at top, #131c36, #070b14 70%); box-shadow: 0 0 60px rgba(34,211,238,0.18); }
+    .glass { background: rgba(10, 15, 30, 0.86); backdrop-filter: blur(14px); border: 1px solid rgba(148, 163, 184, 0.2); }
+  </style>
+</head>
+<body class="h-screen w-screen flex items-center justify-center relative">
+
+  <canvas id="gameCanvas" class="hidden h-full max-w-full"></canvas>
+
+  <!-- Menü -->
+  <div id="menuScreen" class="glass p-6 rounded-2xl w-full max-w-md mx-4 shadow-2xl space-y-5 z-10">
+    <div class="text-center">
+      <h1 class="text-3xl font-black tracking-tight bg-gradient-to-r from-cyan-400 via-sky-300 to-fuchsia-500 bg-clip-text text-transparent">
+        MİSKET YARIŞI v2
+      </h1>
+      <p class="text-slate-400 text-xs mt-1">Huni • Pervane • Rampa • Bumper • Sub-step Fizik</p>
+    </div>
+
+    <div class="space-y-3">
+      <input id="playerName" type="text" placeholder="Adın / Misket Adı" class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-cyan-400 outline-none text-white" />
+      <input id="playerStake" type="text" placeholder="İddia (ör: 1 kahve, 200₺)" class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 focus:border-fuchsia-400 outline-none text-white" />
+    </div>
+
+    <div class="grid grid-cols-2 gap-3">
+      <button onclick="createRoom()" class="py-3 rounded-xl font-bold bg-cyan-400 hover:bg-cyan-300 text-slate-950 transition">
+        Oda Kur (Host)
+      </button>
+      <button onclick="toggleJoin()" class="py-3 rounded-xl font-bold bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white transition">
+        Odaya Katıl
+      </button>
+    </div>
+
+    <div id="joinBox" class="hidden flex gap-2">
+      <input id="roomCodeInput" type="text" maxlength="4" placeholder="KOD" class="flex-1 px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 uppercase tracking-widest text-center font-bold" />
+      <button onclick="joinRoom()" class="px-5 py-2.5 rounded-xl font-bold bg-fuchsia-500 hover:bg-fuchsia-400 text-white">Gir</button>
+    </div>
+
+    <button onclick="startLocalDemo()" class="w-full py-2 text-xs text-slate-400 hover:text-cyan-300 underline">
+      Tek cihazda hızlı demo başlat (Firebase olmadan)
+    </button>
+  </div>
+
+  <!-- Lobi -->
+  <div id="lobbyScreen" class="hidden glass p-6 rounded-2xl w-full max-w-lg mx-4 shadow-2xl space-y-4 z-10">
+    <div class="flex items-center justify-between">
+      <div>
+        <span class="text-xs text-slate-400">ODA KODU</span>
+        <div id="lobbyCode" class="text-3xl font-black tracking-widest text-cyan-400">----</div>
+      </div>
+      <span id="roleBadge" class="px-3 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-300">İzleyici</span>
+    </div>
+    <ul id="lobbyList" class="space-y-2 max-h-56 overflow-y-auto pr-1"></ul>
+    <div id="hostControls" class="hidden pt-2 border-t border-slate-700">
+      <button onclick="startRace()" class="w-full py-3 rounded-xl font-black bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 text-lg">
+        YARIŞI BAŞLAT
+      </button>
+    </div>
+    <p id="viewerWait" class="text-center text-sm text-slate-400 animate-pulse">Host'un başlatması bekleniyor...</p>
+  </div>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden fixed top-4 right-4 glass p-3 rounded-xl w-52 z-20 text-xs">
+    <div class="font-bold text-cyan-400 mb-1">CANLI SIRALAMA</div>
+    <ol id="liveRank" class="space-y-1 text-slate-200"></ol>
+  </div>
+
+  <!-- Podyum -->
+  <div id="podiumScreen" class="hidden glass p-6 rounded-2xl w-full max-w-md mx-4 text-center space-y-4 z-30">
+    <div class="text-xs font-bold uppercase tracking-widest text-amber-400">KAZANAN HEPSİNİ ALIR!</div>
+    <h2 id="winnerName" class="text-4xl font-black text-white">---</h2>
+    <div class="bg-slate-900/80 border border-amber-500/40 rounded-xl p-3 text-left">
+      <div class="text-xs font-bold text-amber-400 mb-1.5">İDDİA HAVUZU:</div>
+      <ul id="wonStakes" class="text-sm text-slate-200 space-y-1"></ul>
+    </div>
+    <button onclick="location.reload()" class="w-full py-3 rounded-xl font-bold bg-cyan-400 text-slate-950">
+      Yeni Yarış
+    </button>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getFirestore, doc, setDoc, getDoc, updateDoc, onSnapshot, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCT6o1D0UbDbaxcvdqYe_fvM9PQxMLptdE",
+      authDomain: "haahaha-431f6.firebaseapp.com",
+      projectId: "haahaha-431f6",
+      storageBucket: "haahaha-431f6.firebasestorage.app",
+      messagingSenderId: "950432928941",
+      appId: "1:950432928941:web:e27a6835205f7d4ea8e224"
+    };
+
+    let db = null;
+    try {
+      const app = initializeApp(firebaseConfig);
+      db = getFirestore(app);
+    } catch (e) {
+      console.error("Firebase init hatası:", e);
+    }
+
+    const COLORS = ["#22d3ee","#f472b6","#4ade80","#facc15","#c084fc","#fb7185","#2dd4bf","#fb923c"];
+    const W = 500, H = window.innerHeight;
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    canvas.width = W; canvas.height = H;
+
+    let state = {
+      isHost: false,
+      roomCode: "",
+      players: [],
+      marbles: [],
+      walls: [],      // {x1,y1,x2,y2,restitution}
+      pegs: [],       // {x,y,r,bumper}
+      spinners: [],   // {x,y,len,thick,angle,speed}
+      particles: [],
+      shake: 0,
+      finishY: 3600,
+      running: false,
+      isLocalDemo: false,
+      unsub: null,
+      lastSync: 0
+    };
+
+    function seededRandom(seed) {
+      let s = (seed % 2147483647) || 1;
+      return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+    }
+
+    function addSegment(x1, y1, x2, y2, restitution = 0.55) {
+      state.walls.push({ x1, y1, x2, y2, restitution });
+    }
+
+    function buildTrack(seed = 1337) {
+      const rnd = seededRandom(seed);
+      state.walls = [];
+      state.pegs = [];
+      state.spinners = [];
+      state.particles = [];
+
+      // Dış duvarlar
+      addSegment(18, 0, 18, state.finishY + 80, 0.6);
+      addSegment(W - 18, 0, W - 18, state.finishY + 80, 0.6);
+
+      // 1) Başlangıç hunisi
+      addSegment(18, 170, 175, 310, 0.5);
+      addSegment(W - 18, 170, W - 175, 310, 0.5);
+
+      // 2) Plinko / Bumper tarlası
+      for (let y = 390; y < 1120; y += 72) {
+        const row = Math.floor(y / 72) % 2;
+        for (let x = row ? 64 : 96; x < W - 50; x += 68) {
+          const isBumper = rnd() < 0.16;
+          state.pegs.push({
+            x: x + (rnd() * 12 - 6),
+            y: y + (rnd() * 10 - 5),
+            r: isBumper ? 15 : 8.5,
+            bumper: isBumper
+          });
+        }
+      }
+
+      // 3) Zikzak rampalar + hızlandırıcı pervane
+      addSegment(18, 1220, 340, 1380, 0.45);
+      addSegment(W - 18, 1460, 160, 1620, 0.45);
+      state.spinners.push({ x: W * 0.5, y: 1760, len: 135, thick: 12, angle: 0, speed: 0.045 });
+
+      // 4) İkinci huni & dar boğaz
+      addSegment(18, 1920, 195, 2090, 0.5);
+      addSegment(W - 18, 1920, W - 195, 2090, 0.5);
+      state.spinners.push({ x: 145, y: 2290, len: 95, thick: 10, angle: 1.2, speed: -0.055 });
+      state.spinners.push({ x: W - 145, y: 2290, len: 95, thick: 10, angle: 2.4, speed: 0.055 });
+
+      // 5) Final bumper koridoru
+      for (let y = 2460; y < 3360; y += 110) {
+        const side = rnd() > 0.5;
+        state.pegs.push({ x: side ? 120 : W - 120, y, r: 22, bumper: true });
+        state.pegs.push({ x: W * 0.5 + (rnd() * 60 - 30), y: y + 55, r: 12, bumper: false });
+        if (y % 220 === 0) {
+          state.spinners.push({ x: W * 0.5, y: y + 25, len: 110, thick: 10, angle: rnd() * 6, speed: (rnd() > 0.5 ? 1 : -1) * 0.05 });
+        }
+      }
+    }
+
+    function spawnSpark(x, y, color, count = 5) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1.2 + Math.random() * 4.2;
+        state.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, color });
+      }
+    }
+
+    function closestPointOnSegment(px, py, x1, y1, x2, y2) {
+      const dx = x2 - x1, dy = y2 - y1;
+      const lenSq = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+      return { x: x1 + t * dx, y: y1 + t * dy };
+    }
+
+    function resolveCircleSegment(m, x1, y1, x2, y2, restitution, extraVx = 0, extraVy = 0) {
+      const pt = closestPointOnSegment(m.x, m.y, x1, y1, x2, y2);
+      let dx = m.x - pt.x, dy = m.y - pt.y;
+      let dist = Math.hypot(dx, dy);
+      if (dist < m.r) {
+        if (dist === 0) { dx = 0; dy = -1; dist = 1; }
+        const nx = dx / dist, ny = dy / dist;
+        const pen = m.r - dist;
+        m.x += nx * pen;
+        m.y += ny * pen;
+
+        const rvx = m.vx - extraVx, rvy = m.vy - extraVy;
+        const vn = rvx * nx + rvy * ny;
+        if (vn < 0) {
+          const imp = -(1 + restitution) * vn;
+          m.vx += imp * nx + extraVx * 0.25;
+          m.vy += imp * ny + extraVy * 0.25;
+          m.spin += (rvx * ny - rvy * nx) * 0.02;
+          if (Math.abs(vn) > 3.5) {
+            spawnSpark(pt.x, pt.y, m.color, 4);
+            state.shake = Math.min(8, state.shake + Math.abs(vn) * 0.25);
+          }
+        }
+      }
+    }
+
+    function stepPhysics() {
+      let winner = null;
+      const SUBSTEPS = 5;
+      const g = 0.26 / SUBSTEPS;
+
+      for (const s of state.spinners) s.angle += s.speed;
+
+      for (let step = 0; step < SUBSTEPS; step++) {
+        for (const m of state.marbles) {
+          m.vy += g;
+          m.x += m.vx / SUBSTEPS;
+          m.y += m.vy / SUBSTEPS;
+          m.vx *= Math.pow(0.996, 1 / SUBSTEPS);
+          m.spin *= 0.99;
+
+          // Segment duvarlar
+          for (const w of state.walls) {
+            resolveCircleSegment(m, w.x1, w.y1, w.x2, w.y2, w.restitution);
+          }
+
+          // Çiviler & Bumper'lar
+          for (const p of state.pegs) {
+            const dx = m.x - p.x, dy = m.y - p.y;
+            const dist = Math.hypot(dx, dy);
+            const minD = m.r + p.r;
+            if (dist < minD && dist > 0) {
+              const nx = dx / dist, ny = dy / dist;
+              m.x = p.x + nx * minD;
+              m.y = p.y + ny * minD;
+              const vn = m.vx * nx + m.vy * ny;
+              const bounce = p.bumper ? 1.35 : 0.72;
+              if (vn < 0) {
+                m.vx -= (1 + bounce) * vn * nx;
+                m.vy -= (1 + bounce) * vn * ny;
+                if (p.bumper) {
+                  m.vx += nx * 4.5;
+                  m.vy += ny * 4.5 - 1.5;
+                  spawnSpark(p.x + nx * p.r, p.y + ny * p.r, "#facc15", 7);
+                  state.shake = Math.min(10, state.shake + 2.5);
+                }
+              }
+            }
+          }
+
+          // Dönen pervaneler
+          for (const s of state.spinners) {
+            const cos = Math.cos(s.angle), sin = Math.sin(s.angle);
+            const x1 = s.x - cos * s.len, y1 = s.y - sin * s.len;
+            const x2 = s.x + cos * s.len, y2 = s.y + sin * s.len;
+            const pt = closestPointOnSegment(m.x, m.y, x1, y1, x2, y2);
+            const rx = pt.x - s.x, ry = pt.y - s.y;
+            const vx = -s.speed * SUBSTEPS * ry;
+            const vy = s.speed * SUBSTEPS * rx;
+            resolveCircleSegment(m, x1, y1, x2, y2, 0.85, vx * 0.15, vy * 0.15);
+          }
+        }
+
+        // Misket - misket çarpışması
+        for (let i = 0; i < state.marbles.length; i++) {
+          for (let j = i + 1; j < state.marbles.length; j++) {
+            const a = state.marbles[i], b = state.marbles[j];
+            const dx = b.x - a.x, dy = b.y - a.y;
+            const dist = Math.hypot(dx, dy);
+            const minD = a.r + b.r;
+            if (dist < minD && dist > 0) {
+              const nx = dx / dist, ny = dy / dist;
+              const corr = (minD - dist) * 0.5;
+              a.x -= nx * corr; a.y -= ny * corr;
+              b.x += nx * corr; b.y += ny * corr;
+              const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+              const vn = rvx * nx + rvy * ny;
+              if (vn < 0) {
+                const imp = -0.85 * vn * 0.5;
+                a.vx -= imp * nx; a.vy -= imp * ny;
+                b.vx += imp * nx; b.vy += imp * ny;
+              }
+            }
+          }
+        }
+      }
+
+      for (const m of state.marbles) {
+        m.trail.push({ x: m.x, y: m.y });
+        if (m.trail.length > 16) m.trail.shift();
+        if (m.y >= state.finishY && !winner) winner = m.name;
+      }
+
+      state.particles = state.particles.filter(p => {
+        p.x += p.vx; p.y += p.vy; p.vy += 0.12; p.life -= 0.04;
+        return p.life > 0;
+      });
+      state.shake *= 0.86;
+      return winner;
+    }
+
+    function renderLobby() {
+      document.getElementById("lobbyCode").textContent = state.roomCode;
+      document.getElementById("roleBadge").textContent = state.isHost ? "Yönetici (Host)" : "İzleyici";
+      document.getElementById("hostControls").classList.toggle("hidden", !state.isHost);
+      document.getElementById("viewerWait").classList.toggle("hidden", state.isHost);
+      document.getElementById("lobbyList").innerHTML = state.players.map(p => `
+        <li class="flex items-center justify-between bg-slate-900/70 px-3 py-2 rounded-lg border border-slate-700/60">
+          <div class="flex items-center gap-2">
+            <span class="w-3.5 h-3.5 rounded-full" style="background:${p.color}"></span>
+            <span class="font-bold text-sm">${p.name}</span>
+          </div>
+          <span class="text-xs px-2 py-0.5 rounded bg-fuchsia-500/20 text-fuchsia-300">${p.stake || "Yok"}</span>
+        </li>
+      `).join("");
+    }
+
+    window.toggleJoin = () => document.getElementById("joinBox").classList.toggle("hidden");
+
+    window.createRoom = async () => {
+      const name = document.getElementById("playerName").value.trim() || "Host";
+      const stake = document.getElementById("playerStake").value.trim() || "Kahve";
+      if (!db) return alert("Firebase başlatılamadı.");
+      try {
+        const code = Math.random().toString(36).substring(2, 6).toUpperCase();
+        state.isHost = true; state.roomCode = code;
+        const seed = Math.floor(Math.random() * 99999);
+        const player = { name, stake, color: COLORS[0] };
+        await setDoc(doc(db, "races", code), { status: "lobby", seed, players: [player], positions: [], winner: null });
+        listenRoom(code);
+        document.getElementById("menuScreen").classList.add("hidden");
+        document.getElementById("lobbyScreen").classList.remove("hidden");
+      } catch (err) {
+        alert("Oda kurulamadı: " + err.message);
+      }
+    };
+
+    window.joinRoom = async () => {
+      const name = document.getElementById("playerName").value.trim() || "Misafir";
+      const stake = document.getElementById("playerStake").value.trim() || "Çay";
+      const code = document.getElementById("roomCodeInput").value.trim().toUpperCase();
+      if (!db) return alert("Firebase başlatılamadı.");
+      try {
+        const ref = doc(db, "races", code);
+        const snap = await getDoc(ref);
+        if (!snap.exists()) return alert("Oda bulunamadı.");
+        const data = snap.data();
+        const player = { name, stake, color: COLORS[data.players.length % COLORS.length] };
+        await updateDoc(ref, { players: arrayUnion(player) });
+        state.isHost = false; state.roomCode = code;
+        listenRoom(code);
+        document.getElementById("menuScreen").classList.add("hidden");
+        document.getElementById("lobbyScreen").classList.remove("hidden");
+      } catch (err) {
+        alert("Katılınamadı: " + err.message);
+      }
+    };
+
+    function initMarbles() {
+      const n = state.players.length;
+      state.marbles = state.players.map((p, i) => ({
+        ...p,
+        x: 65 + (i * (W - 130) / Math.max(1, n - 1)),
+        y: 65 + (i % 2) * 18,
+        vx: (Math.random() - 0.5) * 1.5,
+        vy: 0,
+        r: 13,
+        spin: 0,
+        trail: []
+      }));
+    }
+
+    function listenRoom(code) {
+      if (state.unsub) state.unsub();
+      state.unsub = onSnapshot(doc(db, "races", code), (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        state.players = data.players || [];
+        if (data.status === "lobby") {
+          renderLobby();
+        } else if (data.status === "racing") {
+          if (!state.running) {
+            buildTrack(data.seed);
+            initMarbles();
+            state.running = true;
+            document.getElementById("lobbyScreen").classList.add("hidden");
+            canvas.classList.remove("hidden");
+            document.getElementById("hud").classList.remove("hidden");
+            requestAnimationFrame(loop);
+          }
+          if (!state.isHost && data.positions?.length === state.marbles.length) {
+            data.positions.forEach((pos, i) => {
+              state.marbles[i].tx = pos.x;
+              state.marbles[i].ty = pos.y;
+            });
+          }
+        } else if (data.status === "finished" && data.winner) {
+          showPodium(data.winner);
+        }
+      });
+    }
+
+    window.startRace = async () => {
+      if (state.isLocalDemo) {
+        buildTrack(Math.floor(Math.random() * 99999));
+        initMarbles();
+        state.running = true;
+        document.getElementById("lobbyScreen").classList.add("hidden");
+        canvas.classList.remove("hidden");
+        document.getElementById("hud").classList.remove("hidden");
+        requestAnimationFrame(loop);
+        return;
+      }
+      await updateDoc(doc(db, "races", state.roomCode), { status: "racing" });
+    };
+
+    window.startLocalDemo = () => {
+      state.isHost = true; state.isLocalDemo = true; state.roomCode = "DEMO";
+      state.players = [
+        { name: "Mert", stake: "1 Kahve", color: COLORS[0] },
+        { name: "Kaan", stake: "200₺", color: COLORS[1] },
+        { name: "Ece", stake: "Tost", color: COLORS[2] },
+        { name: "Deniz", stake: "Çöp", color: COLORS[3] },
+        { name: "Arda", stake: "Tatlı", color: COLORS[4] }
+      ];
+      document.getElementById("menuScreen").classList.add("hidden");
+      document.getElementById("lobbyScreen").classList.remove("hidden");
+      renderLobby();
+    };
+
+    function showPodium(winnerName) {
+      state.running = false;
+      canvas.classList.add("hidden");
+      document.getElementById("hud").classList.add("hidden");
+      document.getElementById("podiumScreen").classList.remove("hidden");
+      document.getElementById("winnerName").textContent = winnerName;
+      document.getElementById("wonStakes").innerHTML = state.players.map(p => `<li>• <b>${p.name}</b>: ${p.stake}</li>`).join("");
+    }
+
+    function loop(now) {
+      if (!state.running) return;
+      if (state.isHost) {
+        const winner = stepPhysics();
+        if (winner) {
+          if (!state.isLocalDemo && db) {
+            updateDoc(doc(db, "races", state.roomCode), { status: "finished", winner });
+          }
+          return showPodium(winner);
+        }
+        if (!state.isLocalDemo && db && now - state.lastSync > 90) {
+          state.lastSync = now;
+          updateDoc(doc(db, "races", state.roomCode), {
+            positions: state.marbles.map(m => ({ x: Math.round(m.x), y: Math.round(m.y) }))
+          });
+        }
+      } else {
+        for (const m of state.marbles) {
+          if (m.tx !== undefined) {
+            m.x += (m.tx - m.x) * 0.3;
+            m.y += (m.ty - m.y) * 0.3;
+            m.trail.push({ x: m.x, y: m.y });
+            if (m.trail.length > 16) m.trail.shift();
+          }
+        }
+      }
+
+      const sorted = [...state.marbles].sort((a, b) => b.y - a.y);
+      document.getElementById("liveRank").innerHTML = sorted.slice(0, 6).map((m, i) => `<li>${i+1}. <span style="color:${m.color}">●</span> ${m.name}</li>`).join("");
+
+      const camY = Math.max(0, sorted[0].y - H * 0.38);
+      const sx = (Math.random() - 0.5) * state.shake;
+      const sy = (Math.random() - 0.5) * state.shake;
+
+      ctx.clearRect(0, 0, W, H);
+      ctx.save();
+      ctx.translate(sx, -camY + sy);
+
+      // Mesafe çizgileri
+      ctx.strokeStyle = "rgba(148,163,184,0.08)";
+      for (let y = 400; y < state.finishY; y += 400) {
+        ctx.beginPath(); ctx.moveTo(18, y); ctx.lineTo(W - 18, y); ctx.stroke();
+      }
+
+      // Finiş
+      ctx.fillStyle = "#facc15";
+      ctx.fillRect(18, state.finishY, W - 36, 12);
+
+      // Duvarlar / rampalar
+      ctx.lineCap = "round";
+      for (const w of state.walls) {
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.moveTo(w.x1, w.y1); ctx.lineTo(w.x2, w.y2); ctx.stroke();
+      }
+
+      // Çiviler & Bumper'lar
+      for (const p of state.pegs) {
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = p.bumper ? "#f43f5e" : "#334155";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = p.bumper ? "#fda4af" : "#94a3b8";
+        ctx.stroke();
+      }
+
+      // Pervaneler
+      for (const s of state.spinners) {
+        ctx.save();
+        ctx.translate(s.x, s.y);
+        ctx.rotate(s.angle);
+        ctx.fillStyle = "#a855f7";
+        ctx.fillRect(-s.len, -s.thick / 2, s.len * 2, s.thick);
+        ctx.beginPath(); ctx.arc(0, 0, 9, 0, Math.PI * 2);
+        ctx.fillStyle = "#f8fafc"; ctx.fill();
+        ctx.restore();
+      }
+
+      // Kıvılcımlar
+      for (const pt of state.particles) {
+        ctx.globalAlpha = Math.max(0, pt.life);
+        ctx.fillStyle = pt.color;
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // İzler & Misketler
+      for (const m of state.marbles) {
+        if (m.trail.length > 1) {
+          ctx.beginPath();
+          ctx.moveTo(m.trail[0].x, m.trail[0].y);
+          for (const t of m.trail) ctx.lineTo(t.x, t.y);
+          ctx.strokeStyle = m.color + "66";
+          ctx.lineWidth = m.r * 0.85;
+          ctx.stroke();
+        }
+        ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.fillStyle = m.color; ctx.fill();
+        ctx.lineWidth = 2.5; ctx.strokeStyle = "#fff"; ctx.stroke();
+
+        // Parlama
+        ctx.beginPath(); ctx.arc(m.x - 4, m.y - 4, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255,255,255,0.75)"; ctx.fill();
+
+        ctx.fillStyle = "#fff"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(m.name, m.x, m.y - 19);
+      }
+
+      ctx.restore();
+      requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>
